@@ -9,9 +9,11 @@
 //   locket code FILE ID                           the one-time code there is now
 //   locket audit FILE                             what is weak, repeated, expired or old
 //   locket generate [--length N] [--plain]        a new password
+//   locket serve FILE [--index PATH]              answer programs as the desktop's keyring, without a window; when the
+//                                                 vault gets locked and a program asks, the next line of stdin unlocks it
 //   ... --key-file PATH                           the vault's key file
 #pragma once
-#include "tools.hpp"
+#include "service.hpp"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -41,7 +43,7 @@ inline void say(const QJsonObject& o) { say(QString::fromUtf8(QJsonDocument(o).t
 inline int run(QStringList a) {
     auto option = [&](const QString& name) { const int i = int(a.indexOf(name)); if (i < 0 || i + 1 >= a.size()) return QString(); const QString v = a[i + 1]; a.remove(i, 2); return v; };
     try {
-        const QString cmd = a.takeFirst(), keyPath = option("--key-file"), group = option("--group"), name = option("--name"), length = option("--length");
+        const QString cmd = a.takeFirst(), keyPath = option("--key-file"), group = option("--group"), name = option("--name"), length = option("--length"), index = option("--index");
         if (cmd == "generate") { Recipe r; if (!length.isEmpty()) r.length = length.toInt(); r.plain = a.contains("--plain"); say(generate(r)); return 0; }
         if (a.isEmpty()) throw Error("which vault?");
         const QString file = a.takeFirst();
@@ -57,7 +59,24 @@ inline int run(QStringList a) {
             v.save();
             return 0;
         }
+        const bool pw0 = pw.isEmpty() && keyFile.isEmpty();             // no password: it starts locked
         wipe(pw);
+        if (cmd == "serve") {
+            Keeper keeper;
+            keeper.lockMinutes = 0;
+            keeper.setPath(file);
+            KeyringService service(keeper, index);
+            service.askToUnlock = [&] {
+                std::string s;
+                if (!std::getline(std::cin, s)) { service.dismissed(); return; }
+                try { keeper.unlock(Vault::composite(QString::fromStdString(s), keyFile)); } catch (const Error& e) { fputs(("locket: " + e.text() + "\n").toUtf8().constData(), stderr); service.dismissed(); }
+            };
+            if (!pw0) keeper.unlock(key);
+            if (!service.start(QDBusConnection::sessionBus())) throw Error("another keyring is answering already");
+            say(QString("serving"));
+            fflush(stdout);
+            return QCoreApplication::exec();
+        }
         Vault v = Vault::open(file, key);
         wipe(key);
         auto id = [&] { if (a.isEmpty()) throw Error("which entry?"); return a.first(); };

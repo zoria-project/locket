@@ -367,6 +367,11 @@ public:
     }
     void detach(const QString& id, const QString& name) { QDomElement e = find(id); remember(e); dropFile(e, name); touch(e); }
 
+    // all of it as it is now, to go back to when a change could not be saved
+    struct State { QDomDocument doc; QByteArray key, composite; Dict kdf; QList<QByteArray> files; bool dirty; };
+    State state() const { return {m_doc.cloneNode(true).toDocument(), m_key, m_composite, m_kdf, m_files, dirty}; }
+    void restore(const State& s) { m_doc = s.doc, m_key = s.key, m_composite = s.composite, m_kdf = s.kdf, m_files = s.files, dirty = s.dirty; }
+
 private:
     QDomDocument m_doc;
     QByteArray m_key, m_composite, m_cipher, m_fileHash, m_publicData;
