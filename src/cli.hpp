@@ -124,7 +124,10 @@ inline int run(QStringList a) {
             v.save();
         } else if (cmd == "remove") { v.remove(id()); v.save(); }
         else if (cmd == "code") { const qint64 now = QDateTime::currentSecsSinceEpoch(); say(Otp::parse(otpText(v, id())).at(now)); }
-        else if (cmd == "audit") for (const Finding& f : audit(v, QDateTime::currentSecsSinceEpoch())) say(QJsonObject{{"id", f.id}, {"title", f.title}, {"kind", f.kind}, {"text", f.text}});
+        else if (cmd == "audit") {
+            for (const Finding& f : audit(v, QDateTime::currentSecsSinceEpoch()))
+                if (!f.left) say(QJsonObject{{"id", f.id}, {"title", f.title}, {"kind", f.kind}, {"text", f.text}});
+        }
         else throw Error("no such command: " + cmd);
         return 0;
     } catch (const Error& e) { fputs(("locket: " + e.text() + "\n").toUtf8().constData(), stderr); return 1; }

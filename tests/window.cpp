@@ -146,7 +146,24 @@ int main(int argc, char** argv) {
 
     w.go("Codes"); OK(shows(&w, " s")); OK(list->findItems("router", Qt::MatchContains).isEmpty());
     picture(&w, "4-codes");
-    w.go("Audit"); picture(&w, "5-audit"); OK(shows(&w, "to look at"));
+    // the audit: each entry once, the shared password together, the buttons at the row pointed at
+    w.go("Audit"); OK(shows(&w, "3 of 5 to look at"));
+    auto* found = w.findChild<QTreeWidget*>("findings");
+    auto rows = [&] { QStringList l; for (int i = 0; i < found->topLevelItemCount(); ++i) l.append(found->topLevelItem(i)->text(0).trimmed()); return l; };
+    IS(rows(), (QStringList{"SAME PASSWORD", "mailing list", "router", "EXPIRED", "home server <b>x</b>"}));
+    auto point = [&](const QString& t) { const auto l = found->findItems(t, Qt::MatchContains | Qt::MatchRecursive); if (l.isEmpty()) { ++bad; printf("not found: %s\n", qPrintable(t)); return; } emit found->itemEntered(l.first(), 0); spin(30); };
+    point("router"); picture(&w, "5-audit");
+    for (QTreeWidgetItemIterator i(found); *i; ++i) for (int c = 0; c < 3; ++c) OK(!(*i)->text(c).contains("Password2024") && !(*i)->toolTip(c).contains("Password2024"));
+    named(&w, "leave it")->click();
+    IS(rows(), (QStringList{"SAME PASSWORD", "mailing list", "EXPIRED", "home server <b>x</b>", "▸ left as they are"})); OK(shows(&w, "2 of 5 to look at"));
+    IS(found->topLevelItem(1)->text(2), QString("as in router"));
+    found->topLevelItem(4)->setExpanded(true); point("router"); picture(&w, "5-audit-left");
+    named(&w, "look again")->click(); IS(rows().size(), qsizetype(5)); IS(rows().last(), QString("home server <b>x</b>"));
+    point("router");
+    inDialog<ui::EntryDialog>([&](ui::EntryDialog* d) { OK(d->password->hasFocus()); IS(d->title->text(), QString("router")); d->findChild<QPushButton*>("generate")->click(); d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Save)->click(); });
+    named(&w, "change it")->click();
+    IS(rows(), (QStringList{"WEAK", "mailing list", "EXPIRED", "home server <b>x</b>", "ADDRESS NOT ENCRYPTED", "router"}));   // its next trouble comes up
+    keeper.lock(); spin(); IS(found->topLevelItemCount(), 0); OK(!shows(&w, "3 of 5")); keeper.unlock(key); spin();
 
     // keys and files, with gpg itself
     w.go("Keys"); spin(500);

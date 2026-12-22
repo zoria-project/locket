@@ -57,6 +57,23 @@ class Vault(unittest.TestCase):
                         self.assertEqual(doc.findtext(".//CustomData/Item/Value"), "kept")
                         self.assertEqual(doc.findtext("./Root/Group/Group/Entry/AutoType/DefaultSequence"), "{TAB}")
 
+    def test_how_old_a_password_is(self):
+        """The note was changed lately, the password was not; and one changed elsewhere after it was left counts again."""
+        def entry(n, now, was, mark=""):
+            version = lambda t, p, note: f'<String><Key>Title</Key><Value>{n}</Value></String><String><Key>Password</Key><Value Protected="True">{p}</Value></String><String><Key>Notes</Key><Value>{note}</Value></String><Times><LastModificationTime>{t}T00:00:00Z</LastModificationTime><Expires>False</Expires></Times>'
+            uid = f"<UUID>{'A' * 20}{n}w==</UUID>"
+            return f'<Entry>{uid}{version("2026-06-01", now, "new")}{mark}<History><Entry>{uid}{version("2016-06-01", was, "")}</Entry></History></Entry>'
+        mark = lambda t: f"<CustomData><Item><Key>LOCKET.left</Key><Value>{t} old weak repeated</Value></Item></CustomData>"
+        long, longer = "k7#Qz!m2Wp@9xL&amp;vB4t", "Zq8!xNw3@Lr6$Tb1%Yh5"
+        xml = "<KeePassFile><Meta/><Root><Group><UUID>AAAAAAAAAAAAAAAAAAAAAQ==</UUID><Name>Root</Name>" + entry("B", long, long) + entry("C", longer, "other") + \
+            entry("D", "Hx!92mmQ,vLp0-fT", "Hx!92mmQ,vLp0-fT", mark(1500000000)) + entry("E", "Password2024", "other", mark(1500000000)) + "</Group></Root></KeePassFile>"
+        f = self.dir / "old.kdbx"
+        f.write_bytes(other.write(xml, other.composite("hasło")))
+        r = locket("audit", f, stdin="hasło\n")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual([(e["title"], e["kind"]) for e in map(json.loads, r.stdout.splitlines())], [("E", "weak"), ("B", "old")])
+        self.assertNotIn("Password2024", r.stdout)
+
     def test_a_newer_minor_version_stays_one(self):
         f = self.dir / "t.kdbx"
         f.write_bytes(other.write(XML, other.composite("a"), minor=1))

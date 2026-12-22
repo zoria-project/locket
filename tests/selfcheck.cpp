@@ -58,6 +58,25 @@ int main(int argc, char** argv) {
     IS(x.groups().contains("Recycle Bin"), false);
     x.remove(id); IS(x.has(id), false); x.save();
     IS(int(Vault::open(path, k2).entries().size()), 0);
+    // the audit: what is wrong, what was left as it is, and when that ends
+    {
+        Vault a = Vault::create(dir + "/audit.kdbx", "Audit", k, 1024, 1);
+        const QString one = a.add("", {{"Title", "one"}, {"Password", "Password2024"}}), two = a.add("X", {{"Title", "two"}, {"Password", "Password2024"}}), good = a.add("", {{"Title", "good"}, {"Password", "k7#Qz!m2Wp@9xL&vB4t"}});
+        const qint64 now = QDateTime::currentSecsSinceEpoch();
+        auto said = [&](const Vault& w, qint64 at) { QStringList l; for (const Finding& f : audit(w, at)) if (!f.left) l.append(f.title + ":" + f.kind); l.sort(); return l; };
+        IS(said(a, now), (QStringList{"one:repeated", "one:weak", "two:repeated", "two:weak"}));
+        IS(said(a, now + 3 * 366 * 86400LL).contains("good:old"), true);
+        const qint64 before = a.entry(one).modified; const int versions = a.entry(one).history;
+        a.leave(one, {"repeated", "weak"}); IS(a.entry(one).modified, before); IS(a.entry(one).history, versions);
+        IS(said(a, now), (QStringList{"two:repeated", "two:weak"}));
+        a.save(); a = Vault::open(dir + "/audit.kdbx", k); IS(said(a, now), (QStringList{"two:repeated", "two:weak"}));
+        IS(said(a, now + 3 * 366 * 86400LL).contains("one:old"), true);     // something new about it is said
+        a.set(one, {{"Notes", "a note"}}); IS(said(a, now).size(), qsizetype(2));   // a note does not bring it back, a password does
+        a.set(one, {{"Password", "Password2025"}}); IS(said(a, now), (QStringList{"one:weak", "two:weak"}));
+        a.leave(two, {"weak"}); IS(said(a, now), QStringList{"one:weak"}); a.leave(two, {}); IS(said(a, now).size(), qsizetype(2));
+        a.leave(two, {"weak"}); a.setExpiry(two, now - 5); IS(said(a, now), (QStringList{"one:weak", "two:expired", "two:weak"}));
+        a.remove(two); a.remove(good); IS(said(a, now), QStringList{"one:weak"});
+    }
     // every single damaged byte is noticed, and none crashes
     QFile f(path); if (!f.open(QIODevice::ReadOnly)) return 2; const QByteArray whole = f.readAll(); f.close();
     const QString hurt = dir + "/hurt.kdbx";

@@ -246,6 +246,31 @@ public:
         walk(rootGroup(), QString(), false);
         return out;
     }
+    // every entry outside the bin with its password, the time that password has been in use since, and what was left as it
+    // is there. The time comes from the history, so changing a note does not make a password young; where the history does
+    // not reach back far enough, the password is older than said.
+    struct Kept { Entry entry; QString password; qint64 since = 0; QStringList left; };
+    void eachKept(const std::function<void(const Kept&)>& f) const {
+        const QString bin = binId();
+        std::function<void(const QDomElement&, const QString&)> walk = [&](const QDomElement& g, const QString& where) {
+            for (QDomElement e = g.firstChildElement(); !e.isNull(); e = e.nextSiblingElement()) {
+                if (e.tagName() == "Group") {
+                    const QString n = e.firstChildElement("Name").text();
+                    if (bin.isEmpty() || idOf(e) != bin) walk(e, where.isEmpty() ? n : where + "/" + n);
+                } else if (e.tagName() == "Entry") {
+                    Kept k{entryOf(e, where, false), valueIn(e, "Password"), 0, {}};
+                    k.since = k.entry.modified;
+                    for (QDomElement o = e.firstChildElement("History").lastChildElement("Entry"); !o.isNull() && valueIn(o, "Password") == k.password; o = o.previousSiblingElement("Entry"))
+                        if (const qint64 t = timeOf(o.firstChildElement("Times").firstChildElement("LastModificationTime").text()); t > 0) k.since = std::min(k.since, t);
+                    const QStringList mark = leftMark(e).firstChildElement("Value").text().split(' ', Qt::SkipEmptyParts);
+                    if (mark.size() > 1 && k.since <= mark[0].toLongLong()) k.left = mark.mid(1);     // the password was changed since, by any program: it counts no more
+                    f(k);
+                    wipe(k.password);
+                }
+            }
+        };
+        walk(rootGroup(), QString());
+    }
     QStringList groups() const {
         QStringList out;
         const QString bin = binId();
@@ -286,8 +311,25 @@ public:
         for (auto it = values.begin(); it != values.end(); ++it) any |= it->isNull() ? hasKey(e, it.key()) : (!hasKey(e, it.key()) || valueIn(e, it.key()) != *it);
         if (!any) return;
         remember(e);
+        if (values.contains("Password") && valueIn(e, "Password") != values["Password"]) dropMark(e);
         for (auto it = values.begin(); it != values.end(); ++it) put(e, it.key(), *it, guarded.contains(it.key()));
         touch(e);
+    }
+    // what the audit finds there is known and stays (the kinds of it); none: it is to be said again. Kept in the entry's
+    // own custom data, which other programs carry along, and not counted as a change of the entry.
+    void leave(const QString& id, const QStringList& kinds) {
+        QDomElement e = find(id);
+        if (e.isNull()) throw Error("there is no such entry");
+        dropMark(e);
+        if (!kinds.isEmpty()) {
+            QDomElement all = e.firstChildElement("CustomData");
+            if (all.isNull()) { all = m_doc.createElement("CustomData"); e.appendChild(all); }
+            QDomElement i = m_doc.createElement("Item");
+            all.appendChild(i);
+            setText(i, "Key", "LOCKET.left");
+            setText(i, "Value", QString::number(QDateTime::currentSecsSinceEpoch()) + " " + kinds.join(' '));
+        }
+        dirty = true;
     }
     QString add(const QString& group, const QMap<QString, QString>& values, const QStringList& guarded = {}) {
         QDomElement g = groupAt(group, true), e = m_doc.createElement("Entry");
@@ -310,6 +352,7 @@ public:
         QDomElement e = find(id), t = e.firstChildElement("Times");
         if (t.isNull()) throw Error("there is no such entry");
         remember(e);
+        dropMark(e);
         setText(t, "Expires", secs ? "True" : "False");
         if (secs) setText(t, "ExpiryTime", timeText(secs));
         touch(e);
@@ -446,6 +489,18 @@ private:
         int most = meta().firstChildElement("HistoryMaxItems").text().toInt(&ok);
         if (!ok) most = 10;
         while (most >= 0 && h.childNodes().size() > most) h.removeChild(h.firstChild());
+    }
+    static QDomElement leftMark(const QDomElement& e) {
+        for (QDomElement i = e.firstChildElement("CustomData").firstChildElement("Item"); !i.isNull(); i = i.nextSiblingElement("Item"))
+            if (i.firstChildElement("Key").text() == "LOCKET.left") return i;
+        return {};
+    }
+    static void dropMark(QDomElement e) {
+        const QDomElement i = leftMark(e);
+        if (i.isNull()) return;
+        QDomElement all = i.parentNode().toElement();
+        all.removeChild(i);
+        if (all.firstChildElement().isNull()) e.removeChild(all);
     }
     void dropFile(QDomElement e, const QString& name) {
         for (QDomElement b = e.firstChildElement("Binary"); !b.isNull(); b = b.nextSiblingElement("Binary"))

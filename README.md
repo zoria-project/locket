@@ -6,7 +6,7 @@
 - **The desktop's keyring.** LOCKET can answer mail programs, browsers and the network in place of gnome-keyring or KWallet (`org.freedesktop.secrets`). They see the vault's *Keyring* group and nothing else. It is off until you turn it on under Programs, starts at the next login, and turning it off puts the earlier keyring back.
 - **Keys and files.** Lock, unlock, sign and check files with GnuPG; see GPG and SSH keys, each with a crystal drawn from its fingerprint. A result is always a new file beside the old one.
 - **Oracle.** Physical noise from the processor, its timing or the microphone, with live tests of how even it is. It casts a hexagram, gives a seed, or makes a key.
-- **Audit.** Weak, repeated, expired and old passwords. Nothing is sent anywhere.
+- **Audit.** Weak, repeated, expired and old passwords, those that share one standing together. How old a password is comes from the history, not from the last change of a note. What is to stay as it is can be left, and is looked at again once its password changes. Nothing is sent anywhere.
 
 ## What it does with secrets
 

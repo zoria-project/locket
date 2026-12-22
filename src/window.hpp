@@ -31,11 +31,13 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QSettings>
 #include <QShortcut>
 #include <QSpinBox>
 #include <QSplitter>
 #include <QStackedWidget>
+#include <QStyledItemDelegate>
 #include <QTableWidget>
 #include <QThread>
 #include <QTreeWidget>
@@ -252,8 +254,8 @@ public:
         m_sayTimer.setSingleShot(true);
         connect(&m_sayTimer, &QTimer::timeout, m_say, &QWidget::hide);
         connect(&k, &Keeper::opened, this, [this] { settings().setValue("vault", m_keeper.path()); m_password->clear(); go(m_place); });
-        connect(&k, &Keeper::locked, this, [this] { closeDialogs(); m_list->clear(); m_findings->clear(); empty(m_detail); m_shown.clear(); go(m_place); });
-        connect(&k, &Keeper::changed, this, [this] { fillEntries(); if (m_place == "Audit") fillAudit(); });
+        connect(&k, &Keeper::locked, this, [this] { closeDialogs(); m_list->clear(); clearAudit(); empty(m_detail); m_shown.clear(); go(m_place); });
+        connect(&k, &Keeper::changed, this, [this] { fillEntries(); fillAudit(); });
         connect(&s, &KeyringService::noted, this, [this] { if (m_place == "Programs") fillAsked(); });
         connect(&m_second, &QTimer::timeout, this, [this] { tick(); });
         m_second.start(1000);
@@ -311,6 +313,7 @@ protected:
     void dropEvent(QDropEvent* e) override { QStringList l; for (const QUrl& u : e->mimeData()->urls()) if (u.isLocalFile()) l.append(u.toLocalFile()); if (!l.isEmpty()) addFiles(l); }
     bool eventFilter(QObject* o, QEvent* e) override {              // someone is at it: the lock starts counting anew
         if (e->type() == QEvent::KeyPress || e->type() == QEvent::MouseButtonPress || e->type() == QEvent::Wheel) m_keeper.used();
+        if (m_findings && o == m_findings->viewport() && (e->type() == QEvent::Leave || e->type() == QEvent::Resize)) QTimer::singleShot(0, this, [this, gone = e->type() == QEvent::Leave] { if (!gone) fitAudit(); pointAt(gone ? nullptr : m_pointed); });
         return QMainWindow::eventFilter(o, e);
     }
 
@@ -330,7 +333,13 @@ private:
     QVBoxLayout *m_detail = nullptr, *m_keyDetail = nullptr;
     QPointer<QLabel> m_code, m_codeLeft, m_passwordShown;
     QListWidget *m_files = nullptr, *m_recipients = nullptr;
-    QLabel *m_serves = nullptr, *m_auditSay = nullptr;
+    QLabel *m_serves = nullptr, *m_auditSay = nullptr, *m_auditCount = nullptr;
+    class AuditRows;
+    AuditRows* m_auditRows = nullptr;
+    QWidget* m_mend = nullptr;                                      // the two buttons at the row pointed at
+    QPushButton *m_change = nullptr, *m_leave = nullptr;
+    QTreeWidgetItem *m_pointed = nullptr, *m_leftHead = nullptr;
+    bool m_leftOpen = false;
     QCheckBox* m_switch = nullptr;
     QWidget *m_fileButtons = nullptr, *m_thereButtons = nullptr;
 
@@ -409,6 +418,12 @@ private:
             b->setProperty("place", p);
             b->setCheckable(true);
             v->addWidget(b);
+            if (QString(p) != "Audit") continue;
+            auto* in = new QHBoxLayout(b);                          // how many it has to say, at the right
+            in->setContentsMargins(0, 0, 8, 0);
+            m_auditCount = label("", "small");
+            m_auditCount->setAttribute(Qt::WA_TransparentForMouseEvents);
+            in->addStretch(), in->addWidget(m_auditCount);
         }
         v->addStretch();
         m_left = label("", "small", true);
@@ -624,11 +639,12 @@ private:
     }
     void copyField(const QString& key, const QString& what) { if (m_keeper.open() && !m_shown.isEmpty() && m_pages->currentIndex() == 1) { QString s = m_keeper.vault().value(m_shown, key); copy(s, what); wipe(s); } }
     void copyCode() { if (m_keeper.open() && !m_shown.isEmpty()) attempt([&] { copy(Otp::parse(otpText(m_keeper.vault(), m_shown)).at(QDateTime::currentSecsSinceEpoch()), "Code"); }); }
-    void writeEntry(const QString& id) {
+    void writeEntry(const QString& id, bool password = false) {
         Vault& v = m_keeper.vault();
         const Entry e = id.isEmpty() ? Entry() : v.entry(id);
         EntryDialog d(this, v.groups(), id.isEmpty() ? nullptr : &v, id.isEmpty() ? nullptr : &e);
         if (id.isEmpty() && !m_shown.isEmpty() && !v.entry(m_shown).binned) d.group->setCurrentText(v.entry(m_shown).group);
+        if (password) d.password->setFocus(), d.password->selectAll();
         if (d.exec() != QDialog::Accepted || !m_keeper.open()) return;
         QStringList guarded;
         const QMap<QString, QString> f = d.values(&guarded);
@@ -912,24 +928,176 @@ private:
     }
 
     // ------------------------------------------------------------------------------------------ audit
+    // Each entry once, under the worst that is wrong with it; those that share a password stand together. What can be done
+    // about one shows at the row pointed at. No password is shown here.
+    enum { IdRole = Qt::UserRole, KindsRole, HeadRole, SetRole, LeftRole };
+    class AuditRows : public QStyledItemDelegate {
+    public:
+        QColor line, bar, chosen, over;
+        int round = 4;
+        QPersistentModelIndex at;                                   // the row the buttons are at: they stand where its last word was
+        using QStyledItemDelegate::QStyledItemDelegate;
+        QSize sizeHint(const QStyleOptionViewItem& o, const QModelIndex& i) const override {
+            QSize s = QStyledItemDelegate::sizeHint(o, i);
+            s.setHeight(o.fontMetrics.height() + (head(i) ? 26 : 14));
+            return s;
+        }
+        void paint(QPainter* g, const QStyleOptionViewItem& o, const QModelIndex& i) const override {
+            if (!head(i)) {
+                QStyleOptionViewItem p = o;
+                const bool here = at.isValid() && i.siblingAtColumn(0) == at, sel = o.state & QStyle::State_Selected;
+                if (here || sel) {                                  // one bar across the row, not one for each column
+                    g->save();
+                    g->setClipRect(o.rect);
+                    g->setRenderHint(QPainter::Antialiasing);
+                    g->setPen(Qt::NoPen), g->setBrush(sel ? chosen : over);
+                    g->drawRoundedRect(QRect(0, o.rect.top(), static_cast<const QTreeWidget*>(o.widget)->viewport()->width(), o.rect.height()), round, round);
+                    g->restore();
+                }
+                p.state &= ~(QStyle::State_Selected | QStyle::State_MouseOver);
+                if (!here || i.column() != 2) QStyledItemDelegate::paint(g, p, i);
+                if (i.column() == 0 && i.data(SetRole).toInt()) {
+                    const bool first = i.siblingAtRow(i.row() - 1).data(SetRole) != i.data(SetRole), last = i.siblingAtRow(i.row() + 1).data(SetRole) != i.data(SetRole);
+                    g->fillRect(QRect(o.rect.left() + 4, o.rect.top() + (first ? 4 : 0), 2, o.rect.height() - (first ? 4 : 0) - (last ? 4 : 0)), bar);
+                }
+                return;
+            }
+            g->save();
+            g->setPen(i.data(Qt::ForegroundRole).value<QBrush>().color());
+            g->setFont(i.data(Qt::FontRole).value<QFont>());
+            g->drawText(o.rect.adjusted(0, 0, i.column() == 2 ? -6 : 0, -5), int((i.column() == 2 ? Qt::AlignRight : Qt::AlignLeft) | Qt::AlignBottom), i.data().toString());
+            g->fillRect(QRect(o.rect.left(), o.rect.bottom(), o.rect.width(), 1), line);
+            g->restore();
+        }
+    private:
+        static bool head(const QModelIndex& i) { return i.siblingAtColumn(0).data(HeadRole).toBool(); }
+    };
     QWidget* makeAudit() {
         auto* w = new QWidget;
         w->setObjectName("card");
         auto* v = new QVBoxLayout(w);
         v->setContentsMargins(22, 20, 22, 20);
-        m_auditSay = label("", "dim", true);
-        m_findings = list({"Entry", "What is wrong"});
-        m_findings->setColumnWidth(0, 240);
-        connect(m_findings, &QTreeWidget::itemActivated, this, [this](QTreeWidgetItem* i) { m_shown = i->data(0, Qt::UserRole).toString(); m_search->clear(); go("Passwords"); });
-        v->addWidget(label("Audit", "name")), v->addWidget(m_auditSay), v->addWidget(m_findings, 1);
+        m_auditSay = label("", "dim");
+        m_findings = list({"Entry", "Login", "Why"});
+        m_findings->setObjectName("findings");
+        m_findings->setHeaderHidden(true), m_findings->setUniformRowHeights(false), m_findings->setExpandsOnDoubleClick(false);
+        m_findings->header()->setStretchLastSection(false);
+        m_findings->header()->setMinimumSectionSize(1);
+        m_findings->setItemDelegate(m_auditRows = new AuditRows(m_findings));
+        m_findings->setMouseTracking(true);
+        m_findings->viewport()->installEventFilter(this);
+        m_mend = new QWidget(m_findings->viewport());
+        m_mend->setObjectName("mend");
+        auto* b = new QHBoxLayout(m_mend);
+        b->setContentsMargins(8, 0, 4, 0), b->setSpacing(6);
+        m_change = button("change it", [this] { if (m_pointed) { const QString id = m_pointed->data(0, IdRole).toString(); writeEntry(id, true); } }, "main");
+        m_leave = button("leave it", [this] { leaveIt(); });
+        b->addWidget(m_change), b->addWidget(m_leave);
+        m_mend->hide();
+        connect(m_findings, &QTreeWidget::itemEntered, this, [this](QTreeWidgetItem* i) { pointAt(i); });
+        connect(m_findings, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* i) { pointAt(i); });
+        connect(m_findings->verticalScrollBar(), &QScrollBar::valueChanged, this, [this] { pointAt(m_pointed); });
+        connect(m_findings, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem* i) { if (i == m_leftHead) i->setExpanded(!i->isExpanded()); });
+        connect(m_findings, &QTreeWidget::itemExpanded, this, [this](QTreeWidgetItem* i) { m_leftOpen = true; i->setText(0, "▾ left as they are"); });
+        connect(m_findings, &QTreeWidget::itemCollapsed, this, [this](QTreeWidgetItem* i) { m_leftOpen = false; i->setText(0, "▸ left as they are"); pointAt(nullptr); });
+        connect(m_findings, &QTreeWidget::itemActivated, this, [this](QTreeWidgetItem* i) { if (const QString id = i->data(0, IdRole).toString(); !id.isEmpty()) { m_shown = id; m_search->clear(); go("Passwords"); } });
+        auto* top = new QHBoxLayout;
+        top->addWidget(label("Audit", "name")), top->addStretch(), top->addWidget(m_auditSay);
+        v->addLayout(top), v->addWidget(label("Counted on this computer, strength by estimate. It cannot say whether a password has leaked.", "dim", true)), v->addWidget(m_findings, 1);
         return w;
+    }
+    void clearAudit() { m_pointed = m_leftHead = nullptr; m_mend->hide(); m_findings->clear(); m_auditCount->clear(); }
+    void fitAudit() {
+        const int all = m_findings->viewport()->width();
+        m_findings->resizeColumnToContents(2);
+        const int last = std::max(m_findings->columnWidth(2), m_mend->sizeHint().width()), rest = std::max(0, all - last);
+        m_findings->setColumnWidth(0, rest * 11 / 20), m_findings->setColumnWidth(1, rest - rest * 11 / 20), m_findings->setColumnWidth(2, last);
+    }
+    // the buttons go to the row under the pointer, or else to the one chosen with the keys
+    void pointAt(QTreeWidgetItem* i) {
+        auto row = [](QTreeWidgetItem* r) { return r && !r->data(0, IdRole).toString().isEmpty(); };
+        if (!row(i)) i = m_findings->currentItem();
+        if (!row(i) || m_findings->visualItemRect(i).isEmpty()) { m_pointed = nullptr; m_auditRows->at = QModelIndex(); m_mend->hide(); m_findings->viewport()->update(); return; }
+        m_pointed = i;
+        m_auditRows->at = m_findings->indexFromItem(i);
+        m_findings->viewport()->update();
+        m_leave->setText(i->data(0, LeftRole).toBool() ? "look again" : "leave it");
+        const QRect r = m_findings->visualItemRect(i);
+        const int wide = m_mend->sizeHint().width();
+        m_mend->setGeometry(m_findings->viewport()->width() - wide, r.top() + 1, wide, r.height() - 2);
+        m_mend->show();
+    }
+    void leaveIt() {
+        if (!m_pointed) return;
+        const QString id = m_pointed->data(0, IdRole).toString();
+        const bool back = m_pointed->data(0, LeftRole).toBool();
+        const QStringList kinds = back ? QStringList() : m_pointed->data(0, KindsRole).toStringList();
+        m_findings->setCurrentItem(m_pointed);
+        if (attempt([&] { m_keeper.change([&](Vault& v) { v.leave(id, kinds); }); }) && !back) say("It stays as it is. A new password there is looked at again.");
+        m_findings->setFocus();
     }
     void fillAudit() {
         if (!m_keeper.open()) return;
+        int entries = 0;
+        const QList<Finding> all = audit(m_keeper.vault(), QDateTime::currentSecsSinceEpoch(), &entries);
+        struct Row { Finding f; QStringList kinds, texts; };
+        QList<Row> rows, left;
+        QMap<QString, QStringList> kinds, texts;
+        QMap<int, int> shown;                                       // how many of those that share a password are to be seen
+        QSet<QString> have;
+        for (const Finding& f : all) kinds[f.id].append(f.kind), texts[f.id].append(f.text);
+        for (const Finding& f : all) if (!f.left && !have.contains(f.id)) { have.insert(f.id); rows.append({f, kinds[f.id], texts[f.id]}); if (f.set) ++shown[f.set]; }
+        for (const Finding& f : all) if (!have.contains(f.id)) { have.insert(f.id); left.append({f, kinds[f.id], texts[f.id]}); }
+        m_auditCount->setText(rows.isEmpty() ? QString() : QString::number(rows.size()));
+        m_auditSay->setText(rows.isEmpty() ? QString("Nothing to mend.") : QString("%1 of %2 to look at").arg(rows.size()).arg(entries));
+        if (m_place != "Audit") return;
+
+        auto* cur = m_findings->currentItem();
+        const int at = cur && !cur->parent() ? m_findings->indexOfTopLevelItem(cur) : -1, scroll = m_findings->verticalScrollBar()->value();
+        m_pointed = m_leftHead = nullptr;
+        m_mend->hide();
         m_findings->clear();
-        const QList<Finding> all = audit(m_keeper.vault(), QDateTime::currentSecsSinceEpoch());
-        for (const Finding& f : all) { auto* i = new QTreeWidgetItem(m_findings, {f.title, f.text}); i->setData(0, Qt::UserRole, f.id); if (f.kind == "repeated" || f.kind == "weak" || f.kind == "expired") i->setForeground(1, QColor(m_theme.critical)); }
-        m_auditSay->setText(all.isEmpty() ? "Nothing to mend." : QString("%1 to look at. Strength is an estimate. Nothing here leaves this computer, so it cannot say whether a password has leaked.").arg(all.size()));
+        m_auditRows->line = QColor(apptheme::mix(m_theme.bg, m_theme.fg, .12)), m_auditRows->bar = QColor(m_theme.critical), m_auditRows->round = std::clamp(m_theme.radius, 4, 12);
+        m_auditRows->over = QColor(apptheme::mix(m_theme.bg, m_theme.fg, .08)), m_auditRows->chosen = QColor(apptheme::mix(m_theme.bg, m_theme.accent, .26));
+        QFont small = m_findings->font();
+        small.setPixelSize(std::max(9, m_theme.fontSmall)), small.setBold(true);
+        auto head = [&](const QString& text, qsizetype n, const QString& ink) {
+            auto* h = new QTreeWidgetItem(m_findings, {text, "", QString::number(n)});
+            h->setFlags(Qt::ItemIsEnabled);
+            h->setData(0, HeadRole, true);
+            for (int c = 0; c < 3; ++c) h->setFont(c, small), h->setForeground(c, QColor(c ? m_theme.fgDim : ink));
+            return h;
+        };
+        static const QMap<QString, QString> names = {{"repeated", "SAME PASSWORD"}, {"weak", "WEAK"}, {"expired", "EXPIRED"}, {"soon", "EXPIRES SOON"}, {"open", "ADDRESS NOT ENCRYPTED"}, {"old", "SAME PASSWORD FOR YEARS"}};
+        auto fill = [&](QTreeWidgetItem* i, const Row& r, bool gone) {
+            QString note = r.f.note;
+            if (!gone && r.f.set && shown[r.f.set] == 1)            // the others were left: say whose password it is
+                for (const Finding& o : all) if (o.set == r.f.set && o.id != r.f.id) { note = "as in " + o.title; break; }
+            if (gone) note = names[r.f.kind].toLower();
+            i->setText(0, "   " + r.f.title.simplified()), i->setText(1, r.f.user.simplified()), i->setText(2, note.simplified());
+            i->setTextAlignment(2, Qt::AlignRight | Qt::AlignVCenter);
+            i->setForeground(1, QColor(m_theme.fgDim)), i->setForeground(2, QColor(m_theme.fgDim));
+            i->setData(0, IdRole, r.f.id), i->setData(0, KindsRole, r.kinds), i->setData(0, LeftRole, gone), i->setData(0, SetRole, gone ? 0 : r.f.set);
+            for (int c = 0; c < 3; ++c) i->setToolTip(c, r.texts.join("\n"));
+        };
+        QString kind;
+        for (const Row& r : rows) {
+            if (r.f.kind != kind) {
+                kind = r.f.kind;
+                head(names[kind], std::count_if(rows.begin(), rows.end(), [&](const Row& o) { return o.f.kind == kind; }), kind == "repeated" || kind == "weak" || kind == "expired" ? m_theme.critical : m_theme.amber);
+            }
+            fill(new QTreeWidgetItem(m_findings), r, false);
+        }
+        if (!left.isEmpty()) {
+            auto* h = head("▸ left as they are", left.size(), m_theme.fgDim);
+            for (const Row& r : left) fill(new QTreeWidgetItem(h), r, true);
+            m_leftHead = h;
+            h->setExpanded(m_leftOpen);
+        }
+        fitAudit();
+        m_findings->verticalScrollBar()->setValue(scroll);
+        // the next one is at hand after one was dealt with
+        for (int i = at; i >= 0; --i) if (auto* t = m_findings->topLevelItem(i); t && !t->data(0, IdRole).toString().isEmpty()) { m_findings->setCurrentItem(t); break; }
     }
 
     // ------------------------------------------------------------------------------------------ programs
@@ -1075,6 +1243,7 @@ private:
             #main, #card #main { background-color: %14; color: %16; }
             #quiet, #card #quiet { background-color: transparent; color: %7; padding: 1px 7px; }
             #quiet:hover, #card #quiet:hover, #quiet:checked { color: %2; background-color: %11; }
+            #findings::item:hover { background-color: transparent; } #card #mend QPushButton { padding: 2px 10px; }
             #danger, #card #danger { color: %8; }
             #place { text-align: left; background-color: transparent; padding: 5px 8px; }
             #place:hover { background-color: %13; } #place:checked { background-color: %15; }
@@ -1096,6 +1265,7 @@ private:
             QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page { background: transparent; height: 0; }
             QToolTip { background-color: %1; color: %2; border: 1px solid %9; }
         )").arg(shell, t.fg, font).arg(fn).arg(fn + 5).arg(fs).arg(t.fgDim, t.critical, hair).arg(t.bg, field).arg(rad).arg(hover, t.accent, sel, t.onAccent));
+        if (m_place == "Audit") fillAudit();
         m_trace->ink = QColor(t.fg), m_trace->grid = QColor(hair);
         m_hexagram->ink = QColor(t.fg), m_hexagram->change = QColor(t.critical);
         if (m_keeper.open() && m_pages->currentIndex() == 1) fillEntries();

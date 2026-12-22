@@ -108,31 +108,45 @@ inline double strength(const QString& p) {
     return wordy ? bits * 0.6 : bits;
 }
 
-struct Finding { QString id, title, kind, text; };                  // kind: repeated, weak, expired, soon, old, open
-inline QList<Finding> audit(const Vault& v, qint64 now) {
-    QList<Finding> out;
-    QMap<QByteArray, QStringList> seen;                             // by a hash: the passwords themselves are not gathered
-    const QList<Entry> all = v.entries();
+// One thing wrong with one entry. kind: repeated, weak, expired, soon, open, old; `set` tells one shared password from
+// another; `left`: it was said to stay as it is.
+struct Finding { QString id, title, user, kind, text, note; int set = 0; bool left = false; };
+inline QList<Finding> audit(const Vault& v, qint64 now, int* entries = nullptr) {
+    struct Seen { Entry e; QByteArray mark; qint64 since; QStringList left; double bits; };
+    QList<Seen> all;
+    QMap<QByteArray, QStringList> same;                             // by a hash: the passwords themselves are not gathered
     const QByteArray salt = random(16);
-    QMap<QString, QByteArray> mark;
-    for (const Entry& e : all) {
-        if (e.binned || !e.hasPassword) continue;
-        QString p = v.value(e.id, "Password");
-        mark[e.id] = hmac(GCRY_MD_SHA256, salt, p.toUtf8());
-        seen[mark[e.id]].append(e.title);
-        const double bits = strength(p);
-        if (bits < 50) out.append({e.id, e.title, "weak", QString("weak, about %1 bits").arg(qRound(bits))});
-    }
-    for (const Entry& e : all) {
-        if (e.binned) continue;
-        if (mark.contains(e.id) && seen[mark[e.id]].size() > 1) out.append({e.id, e.title, "repeated", QString("the same password in %1 entries").arg(seen[mark[e.id]].size())});
-        if (e.expires && e.expiry <= now) out.append({e.id, e.title, "expired", "expired " + QDateTime::fromSecsSinceEpoch(e.expiry).toString("d MMM yyyy")});
-        else if (e.expires && e.expiry <= now + 30 * 86400) out.append({e.id, e.title, "soon", "expires " + QDateTime::fromSecsSinceEpoch(e.expiry).toString("d MMM yyyy")});
-        if (e.hasPassword && e.modified && now - e.modified > 730LL * 86400) out.append({e.id, e.title, "old", QString("unchanged for %1 years").arg((now - e.modified) / (365LL * 86400))});
-        if (e.hasPassword && e.url.startsWith("http://", Qt::CaseInsensitive)) out.append({e.id, e.title, "open", "the site's address is not encrypted (http)"});
+    v.eachKept([&](const Vault::Kept& k) {
+        Seen s{k.entry, {}, k.since, k.left, 0};
+        if (!k.password.isEmpty()) {
+            QByteArray utf = k.password.toUtf8();
+            s.mark = hmac(GCRY_MD_SHA256, salt, utf), s.bits = strength(k.password);
+            wipe(utf);
+            same[s.mark].append(k.entry.title);
+        }
+        all.append(s);
+    });
+    if (entries) *entries = int(all.size());
+    auto day = [](qint64 t, const char* f) { return QLocale::c().toString(QDateTime::fromSecsSinceEpoch(t), QString(f)); };
+    QMap<QByteArray, int> sets;
+    QList<Finding> out;
+    for (const Seen& s : all) {
+        const Entry& e = s.e;
+        auto add = [&](const char* kind, const QString& text, const QString& note, int set = 0) { out.append({e.id, e.title, e.user, kind, text, note, set, s.left.contains(QString(kind))}); };
+        if (!s.mark.isEmpty()) {
+            if (const qsizetype n = same[s.mark].size(); n > 1) {
+                if (!sets.contains(s.mark)) sets[s.mark] = int(sets.size()) + 1;
+                add("repeated", QString("the same password in %1 entries").arg(n), s.since > 0 ? "since " + day(s.since, "MMM yyyy") : QString(), sets[s.mark]);
+            }
+            if (s.bits < 50) add("weak", QString("weak, about %1 bits").arg(qRound(s.bits)), QString("about %1 bits").arg(qRound(s.bits)));
+        }
+        if (e.expires && e.expiry <= now) add("expired", "expired " + day(e.expiry, "d MMM yyyy"), day(e.expiry, "d MMM yyyy"));
+        else if (e.expires && e.expiry <= now + 30 * 86400) add("soon", "expires " + day(e.expiry, "d MMM yyyy"), day(e.expiry, "d MMM yyyy"));
+        if (!s.mark.isEmpty() && e.url.startsWith("http://", Qt::CaseInsensitive)) add("open", "the site's address is not encrypted (http)", "http://");
+        if (const qint64 years = (now - s.since) / (365LL * 86400); !s.mark.isEmpty() && s.since > 0 && years >= 2) add("old", QString("the same password for %1 years").arg(years), QString("since %1, %2 years").arg(day(s.since, "yyyy")).arg(years));
     }
     static const QStringList order = {"repeated", "weak", "expired", "soon", "open", "old"};
-    std::stable_sort(out.begin(), out.end(), [](const Finding& a, const Finding& b) { return order.indexOf(a.kind) < order.indexOf(b.kind); });
+    std::stable_sort(out.begin(), out.end(), [](const Finding& a, const Finding& b) { return a.kind == b.kind ? a.set < b.set : order.indexOf(a.kind) < order.indexOf(b.kind); });
     return out;
 }
 
