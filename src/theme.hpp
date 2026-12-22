@@ -14,6 +14,7 @@
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <QStandardPaths>
+#include <QDateTime>
 #include <QString>
 #include <QTimer>
 #include <QVariantMap>
@@ -35,15 +36,24 @@ struct Theme {
     QString surfaceStyle = "hud", iconStyle = "theme", iconTheme = "";
 };
 
+// where the shell has written its look. A ZORIA session keeps it in its profile's own state folder and names that in
+// ZORIA_PROFILE_STATE (REVISH_ or ZAIAC_PROFILE_STATE under the shell's earlier names); XDG_STATE_HOME points there too,
+// but not for a program started from outside the session's own environment (a service, another terminal). One that knows
+// neither takes the look written last among the profiles': the one of the session that runs, not of one long gone.
 inline QString path() {
+    auto in = [](const QString& state) {
+        for (const char* name : {"/zoria/app-theme.json", "/revish/app-theme.json", "/zaiac/app-theme.json"})
+            if (QFile::exists(state + name)) return state + name;
+        return QString();
+    };
     QString state = qEnvironmentVariable("XDG_STATE_HOME");
+    for (const QString& s : {qEnvironmentVariable("ZORIA_PROFILE_STATE"), qEnvironmentVariable("REVISH_PROFILE_STATE"), qEnvironmentVariable("ZAIAC_PROFILE_STATE"), state})
+        if (!s.isEmpty()) if (const QString f = in(s); !f.isEmpty()) return f;
     if (state.isEmpty()) state = QDir::homePath() + "/.local/state";
-    // the shell is ZORIA; under its earlier names it wrote the same file under revish or zaiac
-    const QString now = state + "/zoria/app-theme.json";
-    if (QFile::exists(now)) return now;
-    for (const char* was : {"/revish/app-theme.json", "/zaiac/app-theme.json"})
-        if (QFile::exists(state + was)) return state + was;
-    return now;
+    QString best = in(state);
+    for (const QFileInfo& profile : QDir(state + "/zoria").entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks))
+        if (const QString f = in(profile.filePath()); !f.isEmpty() && (best.isEmpty() || QFileInfo(f).lastModified() > QFileInfo(best).lastModified())) best = f;
+    return best.isEmpty() ? state + "/zoria/app-theme.json" : best;
 }
 
 inline Theme load() {
