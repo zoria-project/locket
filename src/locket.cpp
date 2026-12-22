@@ -3,6 +3,7 @@
 //
 //   locket [--page NAME] [FILE...]   the window (the one there is, when there is one); files go to its Files page
 //   locket --background              no window until it is needed: answers programs that ask for their passwords
+//   locket --show | --hide | --toggle   as a desktop's button or shortcut does it; --hide never starts one
 //   locket help                      what it does without a window
 #include "cli.hpp"
 #include "window.hpp"
@@ -19,6 +20,8 @@ public:
     explicit Door(ui::Window& w, lk::Keeper& k) : m_w(w), m_k(k) {}
 public slots:
     Q_SCRIPTABLE void Show(const QString& page, const QStringList& files) { if (!files.isEmpty()) m_w.addFiles(files); else if (!page.isEmpty()) m_w.go(page); m_w.bring(); }
+    Q_SCRIPTABLE void Hide() { m_w.close(); }
+    Q_SCRIPTABLE void Toggle() { if (m_w.isVisible() && !m_w.isMinimized()) m_w.close(); else m_w.bring(); }
     Q_SCRIPTABLE void Lock() { m_k.lock(); }
     void sleeping(bool going) { if (going) m_k.lock(); }
 private:
@@ -51,15 +54,19 @@ int main(int argc, char** argv) {
     app.setQuitOnLastWindowClosed(false);
     QStringList files = app.arguments().mid(1);
     const bool behind = files.removeAll("--background") > 0;
+    files.removeAll("--show");
+    const bool hide = files.removeAll("--hide") > 0, toggle = files.removeAll("--toggle") > 0;
     QString page;
     if (const int i = int(files.indexOf("--page")); i >= 0) { page = files.value(i + 1); files.remove(i, std::min<qsizetype>(2, files.size() - i)); }
     for (QString& f : files) f = QFileInfo(f).absoluteFilePath();
 
     QDBusConnection bus = QDBusConnection::sessionBus();
     if (bus.isConnected() && !bus.registerService(AppName)) {
-        if (!behind) QDBusInterface(AppName, "/", AppName, bus).call("Show", page, files);
+        QDBusInterface first(AppName, "/", AppName, bus);
+        if (hide) first.call("Hide"); else if (toggle) first.call("Toggle"); else if (!behind) first.call("Show", page, files);
         return 0;
     }
+    if (hide) return 0;
     lk::Keeper keeper;
     keeper.lockMinutes = ui::settings().value("lockMinutes", 10).toInt();
     keeper.setPath(ui::settings().value("vault").toString());

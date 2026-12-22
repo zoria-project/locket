@@ -70,6 +70,12 @@ class Window(unittest.TestCase):
         self.assertEqual(self.b.run(BIN, "--page", "Oracle", timeout=5).returncode, 0)      # hands over to the first and goes
         self.assertEqual(self.b.run("busctl", "--user", "call", name, "/", name, "Lock").returncode, 0)
         self.assertIsNone(p.poll())
+        self.assertEqual(self.b.run(BIN, "--toggle", timeout=5).returncode, 0)               # it was there: it goes, and without programs to serve it ends
+        self.b.until(lambda: p.poll() is not None)
+        self.assertEqual(self.b.run(BIN, "--hide", timeout=5).returncode, 0)                 # none runs, none is started
+        self.assertFalse(listed(name))
+        p = self.b.start(BIN, "--toggle")
+        self.b.until(lambda: listed(name))
         self.assertFalse(listed("org.freedesktop.secrets"))                                 # not the keyring unless it was told to be
         p.terminate(); p.wait()
         f = Path(self.b.env["XDG_DATA_HOME"]) / "dbus-1/services/org.freedesktop.secrets.service"
