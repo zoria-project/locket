@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=LOCKET
+GenericName=Password Manager
+Comment=Passwords, one-time codes, keys and locked files in one encrypted vault, and the keyring other programs ask
+Exec=locket %F
+Icon=locket
+Terminal=false
+Categories=Utility;Security;Qt;
+MimeType=application/x-keepass2;application/pgp-encrypted;
+Keywords=password;keyring;vault;otp;2fa;gpg;ssh;encrypt;sign;
+StartupWMClass=locket

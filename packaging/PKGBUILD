@@ -1,0 +1,26 @@
+# Maintainer: re-v0
+pkgname=locket
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="LOCKET: passwords, one-time codes, keys and locked files, and the keyring programs ask"
+arch=(x86_64)
+url="https://github.com/zoria-project/locket"
+license=(MPL-2.0)
+depends=(qt6-base qt6-svg libgcrypt zlib gnupg)
+optdepends=("wl-clipboard: copying a password, and taking it back out of the clipboard" "openssh: SSH keys" "pipewire: the microphone as a source of noise")
+makedepends=(git gcc pkgconf)
+source=("locket::git+$url.git#tag=v$pkgver")
+sha256sums=(SKIP)
+
+build() {
+    cd locket
+    sh build.sh "$srcdir/out"
+}
+
+package() {
+    cd locket
+    install -Dm755 "$srcdir/out/locket" "$pkgdir/usr/bin/locket"
+    install -Dm644 packaging/locket.desktop "$pkgdir/usr/share/applications/locket.desktop"
+    install -Dm644 packaging/locket.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/locket.svg"
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

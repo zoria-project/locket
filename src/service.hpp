@@ -94,6 +94,17 @@ class KeyringService : public QDBusVirtualObject {
 public:
     static constexpr const char* Name = "org.freedesktop.secrets";
     static constexpr const char* Base = "/org/freedesktop/secrets";
+    static constexpr const char* Group = "Keyring";
+    static constexpr const char* Attr = "attribute: ";
+    static QString groupOf(const QString& c) { return c == "login" ? QString(Group) : QString(Group) + "/" + c; }
+    // bytes that are no text (a program's own key, say) are kept as base64, and said to be
+    static void putSecret(QMap<QString, QString>& f, const QByteArray& s, const QString& type) {
+        const QString t = QString::fromUtf8(s);
+        const bool text = t.toUtf8() == s && std::none_of(t.begin(), t.end(), [](QChar c) { return c.unicode() < 0x20 && c != '\n' && c != '\t'; });
+        f["Password"] = text ? t : QString::fromLatin1(s.toBase64());
+        f["secret is"] = text ? QString() : QString("base64");
+        f["content type"] = type.isEmpty() ? QString("text/plain") : type;
+    }
     // who has asked for what, the latest last: shown in the window, kept nowhere
     struct Asked { qint64 when; QString program, what; };
     QList<Asked> asked;
@@ -194,7 +205,6 @@ private:
     QStringList m_collections{"login"};
     QMap<QString, QString> m_aliases{{"default", "login"}, {"login", "login"}, {"session", "session"}};
 
-    static constexpr const char* Group = "Keyring";
     static QString coded(const QString& name) {
         QString s;
         for (char c : name.toUtf8()) { if (isalnum(static_cast<unsigned char>(c))) s += c; else s += "_" + QByteArray(1, c).toHex(); }
@@ -204,7 +214,6 @@ private:
     static QString idOf(const QString& hex) { return QString::fromLatin1(QByteArray::fromHex(hex.toLatin1()).toBase64()); }
     static QString pathOf(const QString& c) { return QString(Base) + "/collection/" + coded(c); }
     static QString pathOf(const Item& i) { return pathOf(i.collection) + "/" + hexOf(i.id); }
-    static QString groupOf(const QString& c) { return c == "login" ? QString(Group) : QString(Group) + "/" + c; }
     QStringList collections() const { return m_collections + QStringList{"session"}; }
     Where where(const QString& path) const {
         const QStringList p = path.mid(int(qstrlen(Base)) + 1).split('/');
@@ -228,7 +237,6 @@ private:
     }
 
     // ------------------------------------------------------------------------------------------ the vault's side
-    static constexpr const char* Attr = "attribute: ";
     void refresh() {
         if (!m_keeper.open()) { m_items.clear(); return; }
         const Vault& v = m_keeper.vault();
@@ -260,14 +268,6 @@ private:
         const Vault& v = m_keeper.vault();
         const QString p = v.value(i.id, "Password");
         return v.value(i.id, "secret is") == "base64" ? QByteArray::fromBase64(p.toLatin1()) : p.toUtf8();
-    }
-    // bytes that are no text (a program's own key, say) are kept as base64, and said to be
-    static void putSecret(QMap<QString, QString>& f, const QByteArray& s, const QString& type) {
-        const QString t = QString::fromUtf8(s);
-        const bool text = t.toUtf8() == s && std::none_of(t.begin(), t.end(), [](QChar c) { return c.unicode() < 0x20 && c != '\n' && c != '\t'; });
-        f["Password"] = text ? t : QString::fromLatin1(s.toBase64());
-        f["secret is"] = text ? QString() : QString("base64");
-        f["content type"] = type.isEmpty() ? QString("text/plain") : type;
     }
     QByteArray mark(const QString& k, const QString& v) const { return hmac(GCRY_MD_SHA256, m_salt, k.toUtf8() + '\0' + v.toUtf8()).left(16); }
     void readIndex() {

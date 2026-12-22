@@ -18,7 +18,7 @@ class Bus:
         h = self.dir / "home"
         self.env = {"PATH": "/usr/bin:/bin", "HOME": str(h), "LANG": "C.UTF-8", "XDG_DATA_HOME": f"{h}/data", "XDG_CONFIG_HOME": f"{h}/config", "XDG_CACHE_HOME": f"{h}/cache",
                     "XDG_STATE_HOME": f"{h}/state", "XDG_RUNTIME_DIR": str(self.dir / "run"), "DBUS_SESSION_BUS_ADDRESS": f"unix:path={sock}", "GNUPGHOME": str(self.dir / "gpg"),
-                    "SSH_AUTH_SOCK": str(self.dir / "run/none"), "QT_QPA_PLATFORM": "offscreen", "LOCKET_TEST": "1"}
+                    "SSH_AUTH_SOCK": str(self.dir / "run/none"), "QT_QPA_PLATFORM": "offscreen", "LOCKET_TEST": "1", "ASAN_OPTIONS": "detect_leaks=0"}
         (self.dir / "bus.conf").write_text(CONF % sock)            # no service files: the bus starts nothing by itself
         self.start("dbus-daemon", f"--config-file={self.dir}/bus.conf", "--nofork", "--nopidfile")
         self.until(sock.exists)

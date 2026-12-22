@@ -13,6 +13,7 @@
 #include <QMap>
 #include <QStringList>
 #include <QtEndian>
+#include <QUrl>
 
 #include <fcntl.h>
 #include <unistd.h>

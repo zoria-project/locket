@@ -11,8 +11,11 @@
 //   locket generate [--length N] [--plain]        a new password
 //   locket serve FILE [--index PATH]              answer programs as the desktop's keyring, without a window; when the
 //                                                 vault gets locked and a program asks, the next line of stdin unlocks it
+//   locket lock [--password] [--for KEY]… FILE…   a locked copy beside each file (gpg does it); likewise
+//   locket unlock | sign | verify FILE…
 //   ... --key-file PATH                           the vault's key file
 #pragma once
+#include "gpg.hpp"
 #include "service.hpp"
 
 #include <QJsonArray>
@@ -40,7 +43,25 @@ inline QString line(const char* ask) {
 inline void say(const QString& s) { fputs((s + "\n").toUtf8().constData(), stdout); }
 inline void say(const QJsonObject& o) { say(QString::fromUtf8(QJsonDocument(o).toJson(QJsonDocument::Compact))); }
 
+inline bool knows(const QString& c) { return QStringList{"new", "list", "get", "set", "remove", "code", "audit", "generate", "serve", "lock", "unlock", "sign", "verify", "help", "--help", "-h"}.contains(c); }
+inline int files(const QString& cmd, QStringList a) {               // one line a file; 0 when all went well
+    QStringList whom;
+    const bool password = a.removeAll("--password") > 0;
+    for (int i; (i = int(a.indexOf("--for"))) >= 0;) { whom.append(a.value(i + 1)); a.remove(i, std::min<qsizetype>(2, a.size() - i)); }
+    int bad = a.isEmpty() ? 2 : 0;
+    for (const QString& f : a) try {
+        if (cmd == "verify") { const gpg::Verdict v = gpg::verify(f); say(QJsonObject{{"file", f}, {"state", v.state}, {"signer", v.signer}, {"fp", v.fp}, {"trust", v.trust}, {"note", v.note}}); if (v.state != "good") bad = 1; }
+        else say("ok " + cmd + " " + (cmd == "lock" ? gpg::lock(f, whom, password) : cmd == "unlock" ? gpg::unlock(f) : gpg::sign(f)));
+    } catch (const Error& e) { say("error " + cmd + ": " + e.text()); bad = 1; }
+    return bad;
+}
 inline int run(QStringList a) {
+    if (a.first() == "help" || a.first() == "--help" || a.first() == "-h") {
+        say(QString("locket                                 the window\nlocket new FILE | list FILE | get FILE ID [FIELD] | set FILE ID|new | remove FILE ID | code FILE ID | audit FILE\n"
+                    "locket generate [--length N] [--plain]\nlocket lock [--password] [--for KEY] FILE... | unlock FILE... | sign FILE... | verify FILE...\nlocket serve FILE                      the desktop's keyring, without a window\nThe vault's password is asked for, or read from stdin; --key-file PATH names its key file."));
+        return 0;
+    }
+    if (QStringList{"lock", "unlock", "sign", "verify"}.contains(a.first())) { const QString c = a.takeFirst(); try { return files(c, a); } catch (const Error& e) { say("error " + c + ": " + e.text()); return 1; } }
     auto option = [&](const QString& name) { const int i = int(a.indexOf(name)); if (i < 0 || i + 1 >= a.size()) return QString(); const QString v = a[i + 1]; a.remove(i, 2); return v; };
     try {
         const QString cmd = a.takeFirst(), keyPath = option("--key-file"), group = option("--group"), name = option("--name"), length = option("--length"), index = option("--index");

@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <!-- Copyright (c) 2026 Re-V0, MPL-2.0. The keeper of keys: Tail Touch looking straight at you over a closed locket with a keyhole. -->
+  <rect width="128" height="128" fill="#000000"/>
+  <g transform="translate(64 52) scale(0.9) translate(-64 -66)" stroke="#241f31" stroke-width="4.5" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M23 70 L27 24 L58 44 Z" fill="#f6f5f4"/>
+    <path d="M105 70 L101 24 L70 44 Z" fill="#f6f5f4"/>
+    <path d="M30 58 L31 34 L48 45 Z" fill="#c0bfbc" stroke="none"/>
+    <path d="M98 58 L97 34 L80 45 Z" fill="#c0bfbc" stroke="none"/>
+    <ellipse cx="64" cy="78" rx="45" ry="36" fill="#f6f5f4"/>
+    <ellipse cx="45" cy="72" rx="7" ry="8" fill="#241f31" stroke="none"/>
+    <ellipse cx="83" cy="72" rx="7" ry="8" fill="#241f31" stroke="none"/>
+    <circle cx="47.500" cy="69" r="2.200" fill="#f6f5f4" stroke="none"/>
+    <circle cx="85.500" cy="69" r="2.200" fill="#f6f5f4" stroke="none"/>
+    <path d="M22 84 L36 85 M106 84 L92 85" fill="none" stroke-width="3.500"/>
+    <path d="M60 84 H68 L64 89 Z" fill="#241f31" stroke-width="2.500"/>
+  </g>
+  <!-- the chain and the locket on it -->
+  <path d="M30 82 Q40 92 56 92 M98 82 Q88 92 72 92" fill="none" stroke="#241f31" stroke-width="7" stroke-linecap="round"/>
+  <path d="M30 82 Q40 92 56 92 M98 82 Q88 92 72 92" fill="none" stroke="#f6d32d" stroke-width="3" stroke-linecap="round" stroke-dasharray="1 5"/>
+  <circle cx="64" cy="85" r="5" fill="none" stroke="#241f31" stroke-width="7"/>
+  <circle cx="64" cy="85" r="5" fill="none" stroke="#f6d32d" stroke-width="3"/>
+  <ellipse cx="64" cy="106" rx="16" ry="18" fill="#f6d32d" stroke="#241f31" stroke-width="3.500"/>
+  <ellipse cx="64" cy="106" rx="11.500" ry="13.500" fill="none" stroke="#241f31" stroke-width="1.500"/>
+  <path d="M64 98.500 a4 4 0 0 1 2.200 7.300 L68 114 H60 L61.800 105.800 A4 4 0 0 1 64 98.500 Z" fill="#241f31"/>
+</svg>
