@@ -56,12 +56,17 @@ inline QString path() {
     return best.isEmpty() ? state + "/zoria/app-theme.json" : best;
 }
 
+// what load() last read: watch() starts from it, so a change written while the window was still being built is not lost
+inline QByteArray& lastRead() { static QByteArray text; return text; }
+
 inline Theme load() {
     Theme t;
+    lastRead().clear();
     QFile f(path());
     if (!f.open(QIODevice::ReadOnly)) return t;
+    lastRead() = f.readAll();
     QJsonParseError err;
-    QJsonDocument doc = QJsonDocument::fromJson(f.readAll(), &err);
+    QJsonDocument doc = QJsonDocument::fromJson(lastRead(), &err);
     if (err.error != QJsonParseError::NoError || !doc.isObject()) return t;
     QJsonObject o = doc.object();
     static const QRegularExpression hex("^#[0-9a-fA-F]{6}$");
@@ -114,9 +119,7 @@ inline void watch(QObject* parent, std::function<void(const Theme&)> callback) {
     auto* timer = new QTimer(parent);
     timer->setSingleShot(true);
     timer->setInterval(150);
-    auto last = std::make_shared<QByteArray>();
-    QFile f(target);
-    if (f.open(QIODevice::ReadOnly)) *last = f.readAll();
+    auto last = std::make_shared<QByteArray>(lastRead());
     watcher->addPath(QFileInfo(target).path());
     if (QFileInfo::exists(target)) watcher->addPath(target);
     QObject::connect(watcher, &QFileSystemWatcher::fileChanged, timer, [timer] { timer->start(); });
@@ -128,6 +131,7 @@ inline void watch(QObject* parent, std::function<void(const Theme&)> callback) {
         if (text != *last) { *last = text; callback(load()); }
         if (!watcher->files().contains(target) && QFileInfo::exists(target)) watcher->addPath(target);
     });
+    timer->start();         // the file may have changed since load(), before anything watched it
 }
 
 }  // namespace apptheme
